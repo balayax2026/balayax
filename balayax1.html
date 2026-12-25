@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="so">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Balayax Manager</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#06205c">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#eef3fc;color:#0b1b45;padding-bottom:84px}
+header{background:#06205c;color:#fff;text-align:center;padding:14px 12px 16px;border-bottom:5px solid #ffc814}
+header h1{font-size:30px;line-height:1;font-weight:900}header h1 span{color:#ffc814;display:block}
+header small{font-style:italic}
+main{max-width:620px;margin:auto;padding:12px}
+h2{font-size:20px;margin:6px 0 10px}
+button{font:inherit;border:0;border-radius:12px;padding:11px 14px;background:#0a4fd6;color:#fff;font-weight:700;cursor:pointer}
+.green{background:#0b8a2a}.red{background:#d81f26}.gray{background:#667}.gold{background:#ffc814;color:#06205c}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.tile{padding:18px 4px;font-size:13px;min-height:96px}.tile i{display:block;font-style:normal;font-size:30px;margin-bottom:4px}
+.card{background:#fff;border-radius:14px;padding:12px;margin-top:10px;box-shadow:0 1px 4px #0002}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid #e4e9f5}
+.row:last-child{border:0}.row>div:first-child{min-width:0;overflow-wrap:anywhere}.row small{display:block;color:#667}
+.amt{font-weight:800;text-align:right;white-space:nowrap}.plus{color:#0b8a2a}.minus{color:#d81f26}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.btns button{flex:1}
+input,select,textarea{width:100%;font:inherit;padding:11px;border:1px solid #c5d0e8;border-radius:10px;margin:4px 0 10px;background:#fff;color:#0b1b45}
+label{font-size:14px;font-weight:700}
+nav{position:fixed;bottom:0;left:0;right:0;background:#06205c;display:flex;padding:7px;gap:4px}
+nav button{flex:1;background:none;font-size:11px;padding:6px 0}nav button.on{background:#ffc814;color:#06205c}
+.overlay{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;padding:14px;z-index:5}
+.box{background:#fff;border-radius:16px;padding:16px;width:100%;max-width:420px;max-height:90vh;overflow:auto}
+#toast{position:fixed;left:14px;right:14px;bottom:90px;background:#06205c;color:#fff;padding:12px;border-radius:10px;text-align:center;z-index:9}
+#toast:empty{display:none}
+</style>
+</head>
+<body>
+<header><div style="font-size:30px">👑</div><h1>BALAYAX<span>MANAGER</span></h1><small>Business Management System</small></header>
+<div id="net" role="status" style="text-align:center;font-weight:700;color:#a35400;padding-top:8px"></div>
+<main id="app"><div class="card">Xogta waa la soo rarayaa…</div></main>
+<nav id="nav"></nav>
+<div id="modal"></div><div id="toast" role="status"></div>
+<script type="module">
+import{initializeApp}from"https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import{getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut}from"https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import{initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,getDoc,setDoc,deleteDoc,onSnapshot,terminate,clearIndexedDbPersistence}from"https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+const app=initializeApp({apiKey:"AIzaSyAw6zbW1Qf-b9NsJXt0bM4LS0d9RifQ04U",authDomain:"balayax-33c47.firebaseapp.com",projectId:"balayax-33c47",storageBucket:"balayax-33c47.firebasestorage.app",messagingSenderId:"197152398984",appId:"1:197152398984:web:362ed0f9c9b923f10b893d"});
+const auth=getAuth(app),db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let items={},col=null,dl=null,page='home',arg=null,query='',ready=false,who=null,members=[],unsubs=[],pending=false;
+const list=t=>Object.values(items).filter(x=>x.t===t);
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const money=(v,c)=>c==='USD'?'$'+(v/100).toLocaleString('en-US',{minimumFractionDigits:2}):Math.round(v/100).toLocaleString('en-US')+' SLSH';
+const both=o=>money(o.USD,'USD')+'<br>'+money(o.SLSH,'SLSH');
+function sum(arr){const o={USD:0,SLSH:0};arr.forEach(x=>o[x.cur]+=x.amt);return o}
+function balance(cid){const d=sum(list('d').filter(x=>x.cid===cid)),p=sum(list('p').filter(x=>x.cid===cid));return{USD:d.USD-p.USD,SLSH:d.SLSH-p.SLSH}}
+let tt;function toast(m){$('toast').textContent=m;clearTimeout(tt);tt=setTimeout(()=>$('toast').textContent='',3500)}
+function status(){$('net').textContent=!navigator.onLine?'📴 Internet ma jiro. Xogta telefoonka ayaa lagu hayaa.':pending?'⏳ Xog ayaa sugaysa in la diro':''}
+addEventListener('online',status);addEventListener('offline',status);
+const denied=()=>toast('Server-ku wuu diiday kaydinta. Ogolaansho ma lihid.');
+function save(o){const x={...o,uid:o.uid||auth.currentUser.uid};items[x.id]=x;render();setDoc(doc(db,'items',x.id),x).catch(denied);return Promise.resolve(true)}
+function remove(id){delete items[id];render();deleteDoc(doc(db,'items',id)).catch(denied)}
+
+function form(title,fields,onOk){
+ $('modal').innerHTML=`<div class="overlay"><form class="box" id="f"><h2>${esc(title)}</h2>${fields.map(f=>`<label for="x_${f.k}">${f.label}</label>`+(f.opts?`<select id="x_${f.k}">${f.opts.map(o=>`<option ${o===f.v?'selected':''}>${o}</option>`).join('')}</select>`:`<input id="x_${f.k}" type="${f.type||'text'}" value="${esc(f.v||'')}" ${f.mode?`inputmode="${f.mode}"`:''} ${f.opt?'':'required'}>`)).join('')}<div class="btns"><button type="button" class="gray" data-a="close">Ka noqo</button><button class="green">Kaydi</button></div></form></div>`;
+ $('f').onsubmit=e=>{e.preventDefault();const v={};fields.forEach(f=>v[f.k]=$('x_'+f.k).value.trim());if(onOk(v)!==false)$('modal').innerHTML=''}
+}
+function ask(msg,yes){$('modal').innerHTML=`<div class="overlay"><div class="box"><h2>${esc(msg)}</h2><div class="btns"><button class="red" data-a="close">Maya</button><button id="yes">Haa</button></div></div></div>`;$('yes').onclick=()=>{$('modal').innerHTML='';yes()}}
+function parseAmt(s){const n=Number(s.replace(/[,\s$]/g,''));if(!(n>0)){toast('Qor lacag sax ah');return 0}return Math.round(n*100)}
+const moneyFields=[{k:'amt',label:'Lacagta',mode:'decimal'},{k:'cur',label:'Nooca lacagta',opts:['USD','SLSH']},{k:'date',label:'Taariikhda',type:'date',v:''}];
+function entry(t,title,extra,base){
+ form(title,[...extra,...moneyFields.map(f=>f.k==='date'?{...f,v:today()}:f),...(t==='d'?[{k:'due',label:'Taariikhda la soo celinayo',type:'date'}]:[])],v=>{const amt=parseAmt(v.amt);if(!amt)return false;
+  if(t==='d'&&v.due<v.date){toast('Taariikhda soo celintu kama horrayn karto deynta');return false}
+  if(t==='p'&&amt>balance(base.cid)[v.cur]){toast('Lacagtu way ka badan tahay deynta '+v.cur);return false}
+  const o={...base,...v,amt,t,id:newId(),at:Date.now(),by:who?who.name:'Maamulaha'};save(o).then(ok=>ok&&toast('Waa la kaydiyay'));if(t==='d'){debtSms(o);return false}})
+}
+function debtSms(o){const c=items[o.cid],m=`Salaan ${c.name}, ${o.date} waxaad deyn u qaadatay ${money(o.amt,o.cur)}. Fadlan soo celi ${o.due}. Mahadsanid. - Balayax`;
+ $('modal').innerHTML=`<div class="overlay"><div class="box"><h2>Farriinta deynta</h2><p><b>${esc(c.phone)}</b></p><p style="margin-top:8px">${esc(m)}</p><div class="btns">${waLink(c,m)}<a href="sms:${esc(c.phone.replace(/[^\d+]/g,''))}?body=${encodeURIComponent(m)}"><button>Dir SMS</button></a><button class="gold" id="cm">Koobiyee</button><button class="gray" data-a="close">Xir</button></div></div></div>`;$('cm').onclick=()=>copy(m)}
+function customerForm(c){form(c?'Beddel macmiilka':'Macmiil cusub',[{k:'name',label:'Magaca oo buuxa',v:c?.name},{k:'phone',label:'Telefoon',type:'tel',v:c?.phone}],v=>{const o={...(c||{id:newId(),t:'c',at:Date.now(),by:who?who.name:'Maamulaha'}),...v};if(!c){page='customer';arg=o.id}save(o)})}
+function staffForm(){form('Shaqaale cusub',[{k:'name',label:'Magaca'},{k:'email',label:'Email-ka shaqaalaha',type:'email'}],v=>{const e=v.email.toLowerCase();if(e.includes('/'))return false;setDoc(doc(db,'members',e),{name:v.name}).then(()=>toast('Waa lagu daray'),denied)})}
+
+const names={d:'Deyn cusub',p:'Deyn la bixiyay',e:'Kharash'};
+function line(x,del){const who=x.t==='e'?x.what:items[x.cid]?.name;return`<div class="row"><div><b>${names[x.t]}</b><small>${esc(who)}${x.note?' · '+esc(x.note):''} · ${esc(x.date)}${x.due?' · Soo celin: '+esc(x.due):''}${x.by?' · Geliyay: '+esc(x.by):''}</small></div><div class="amt ${x.t==='p'?'plus':'minus'}">${x.t==='p'?'+':'-'}${esc(money(x.amt,x.cur))}${del&&!who?` <button class="gray" data-a="del" data-id="${esc(x.id)}" aria-label="Tirtir">🗑</button>`:''}</div></div>`}
+const moves=()=>Object.values(items).filter(x=>'dpe'.includes(x.t)).sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at);
+const owing=()=>list('c').map(c=>({c,b:balance(c.id)})).filter(x=>x.b.USD>0||x.b.SLSH>0);
+const totalDebt=()=>{const d=sum(list('d')),p=sum(list('p'));return{USD:d.USD-p.USD,SLSH:d.SLSH-p.SLSH}};
+const empty=m=>`<div class="row"><small>${m}</small></div>`;
+function custRows(){const r=list('c').filter(c=>(c.name+' '+c.phone).toLowerCase().includes(query.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));return r.map(c=>`<div class="row" data-a="cust" data-id="${esc(c.id)}" role="button" tabindex="0"><div><b>${esc(c.name)}</b><small>${esc(c.phone)}</small></div><div class="amt">${both(balance(c.id))}</div></div>`).join('')||empty('Macmiil lama helin')}
+function unpaid(cid){const left=sum(list('p').filter(x=>x.cid===cid)),out=[];list('d').filter(x=>x.cid===cid).sort((a,b)=>(a.due||a.date).localeCompare(b.due||b.date)||a.at-b.at).forEach(x=>{const used=Math.min(left[x.cur],x.amt);left[x.cur]-=used;if(x.amt>used)out.push({...x,amt:x.amt-used})});return out}
+const dueNow=cid=>unpaid(cid).filter(x=>x.due&&x.due<=today());
+function dueCard(){const r=list('c').map(c=>({c,d:dueNow(c.id)})).filter(x=>x.d.length);return`<div class="card"><h2>⏰ Waqtigoodii gaadhay (${r.length})</h2>${r.map(({c,d})=>`<div class="row" data-a="cust" data-id="${esc(c.id)}" role="button" tabindex="0"><div><b>${esc(c.name)}</b><small>${esc(c.phone)} · ${esc(d[0].due)}</small></div><div class="amt minus">${both(sum(d))}</div></div>`).join('')||empty('Maanta cidna waqtigeedii ma gaadhin')}</div>`}
+const reminder=c=>{const d=dueNow(c.id),b=d.length?sum(d):balance(c.id),p=['USD','SLSH'].filter(k=>b[k]>0).map(k=>money(b[k],k)).join(' iyo ');return`Salaan ${c.name}, waxaa lagugu leeyahay ${p}. ${d.length?'Waqtigii soo celintu waa '+d[0].due+'. ':''}Fadlan iska bixi. Mahadsanid. - Balayax`};
+const smsLink=c=>`<a href="sms:${esc(c.phone.replace(/[^\d+]/g,''))}?body=${encodeURIComponent(reminder(c))}"><button>Dir SMS</button></a>`;
+
+const waNum=p=>{let n=p.replace(/\D/g,'');if(n.startsWith('00'))n=n.slice(2);else if(n.startsWith('0'))n='252'+n.slice(1);else if(n.length===9)n='252'+n;return n};
+function statement(c){const b=balance(c.id),u=unpaid(c.id);const tot=['USD','SLSH'].filter(k=>b[k]>0).map(k=>money(b[k],k)).join(' iyo ')||'0';
+ return`Salaan ${c.name},\nXisaabtaada ${today()}:\n`+u.map(x=>`• ${x.date}: ${money(x.amt,x.cur)}${x.due?' (soo celin '+x.due+')':''}`).join('\n')+`\nWadarta lagugu leeyahay: ${tot}\nMahadsanid. - Balayax`}
+const waLink=(c,m)=>`<a href="https://wa.me/${waNum(c.phone)}?text=${encodeURIComponent(m)}" target="_blank" rel="noopener"><button class="green">WhatsApp</button></a>`;
+const norm=n=>n.trim().replace(/\s+/g,' ').toLowerCase();
+function quickDebt(){const cs=list('c');
+ form('Deyn cusub',[{k:'name',label:'Magaca (qor, kadibna dooro)'},{k:'phone',label:'Telefoon',type:'tel'},{k:'note',label:'Waxa la qaatay',opt:1},{k:'amt',label:'Lacagta',mode:'decimal'},{k:'cur',label:'Nooca lacagta',opts:['USD','SLSH']},{k:'date',label:'Maalinta la qaatay',type:'date',v:today()},{k:'due',label:'Taariikhda la soo celinayo',type:'date'}],v=>{
+  const amt=parseAmt(v.amt);if(!amt)return false;if(v.due<v.date){toast('Taariikhda soo celintu kama horrayn karto deynta');return false}
+  let c=cs.find(x=>norm(x.name)===norm(v.name)&&x.phone===v.phone);
+  const by=who?who.name:'Maamulaha';
+  if(!c){c={id:newId(),t:'c',name:v.name,phone:v.phone,at:Date.now(),by};save(c)}
+  const o={id:newId(),t:'d',cid:c.id,amt,cur:v.cur,date:v.date,due:v.due,note:v.note,at:Date.now(),by};save(o);debtSms(o);return false});
+ const n=$('x_name');n.setAttribute('list','names');n.autocomplete='off';
+ n.insertAdjacentHTML('afterend',`<datalist id="names">${cs.map(c=>`<option value="${esc(c.name)}">${esc(c.phone)}</option>`).join('')}</datalist><div id="old" class="minus" style="font-weight:700;margin-bottom:8px"></div>`);
+ let auto='';n.oninput=()=>{const c=cs.find(x=>norm(x.name)===norm(n.value)),ph=$('x_phone');
+  if(c){if(!ph.value||ph.value===auto)ph.value=auto=c.phone;const b=balance(c.id);$('old').textContent='Deyn hore: '+money(b.USD,'USD')+' · '+money(b.SLSH,'SLSH')}
+  else{if(ph.value===auto)ph.value='';auto='';$('old').textContent=''}}
+}
+function ledger(){const last=id=>list('d').filter(x=>x.cid===id).map(x=>x.date).sort().pop()||'';
+ const r=owing().sort((a,b)=>last(b.c.id).localeCompare(last(a.c.id)));
+ return`<div class="card"><h2>📒 Diiwaanka Deynta</h2>${r.map(({c,b})=>`<div class="row" data-a="cust" data-id="${esc(c.id)}" role="button" tabindex="0"><div><b>${esc(c.name)}</b><small>${esc(c.phone)}<br>Qaatay: ${esc(last(c.id))}</small></div><div class="amt minus">${both(b)}</div></div>`).join('')||empty('Deyn ma jirto')}</div>`}
+const views={
+home(){const t=(p,i,n,c)=>`<button class="tile" style="background:${c}" data-a="go" data-p="${p}"><i>${i}</i>${n}</button>`;
+ return`<button data-a="quick" style="width:100%;font-size:18px;margin-bottom:10px" class="red">+ Deyn cusub</button>${ledger()}<div class="grid" style="margin-top:10px">${t('customers','👥','Macaamiisha','#0a4fd6')}${t('debts','💰','Deymaha','#0b8a2a')}${t('expenses','👛','Kharashaadka','#5b21c9')}${t('reports','📈','Warbixinnada','#d96a00')}${t('sms','💬','SMS','#0792ad')}${t('more','🛡️','Dejinta','#06307d')}</div>
+ <div class="card"><div class="row"><b>Macaamiil</b><span class="amt">${list('c').length}</span></div><div class="row"><b>Deyn maqan</b><span class="amt">${both(totalDebt())}</span></div><div class="row"><b>Kharash</b><span class="amt">${both(sum(list('e')))}</span></div></div>
+ ${dueCard()}
+ <div class="card"><h2>Dhawaan Waxqabad</h2>${moves().slice(0,6).map(x=>line(x)).join('')||empty('Weli waxba lama gelin. Ku bilow "Macaamiisha".')}</div>`},
+customers(){return`<h2>Macaamiisha</h2><button data-a="addc">+ Ku dar macmiil</button><input id="q" placeholder="Raadi magac ama telefoon" value="${esc(query)}" style="margin-top:10px"><div class="card" id="rows">${custRows()}</div>`},
+customer(){const c=items[arg];if(!c){page='customers';return views.customers()}
+ const h=moves().filter(x=>x.cid===c.id);
+ return`<h2>${esc(c.name)}</h2><div class="card"><small>${esc(c.phone||'Telefoon ma leh')}</small><div class="row"><b>Haraaga deynta</b><span class="amt minus">${both(balance(c.id))}</span></div></div>
+ <div class="btns"><button class="red" data-a="debt">+ Deyn</button><button class="green" data-a="pay">✓ Bixin</button></div>
+ <div class="btns">${c.phone?waLink(c,statement(c)):''}${c.phone&&(balance(c.id).USD>0||balance(c.id).SLSH>0)?smsLink(c):''}${who?'':'<button class="gray" data-a="editc">Beddel</button><button class="gray" data-a="delc">Tirtir</button>'}</div>
+ <div class="card">${h.map(x=>line(x,1)).join('')||empty('Taariikh ma jirto')}</div>`},
+debts(){return`<h2>Deymaha maqan</h2><div class="card"><div class="row"><b>Wadarta</b><span class="amt">${both(totalDebt())}</span></div>${owing().map(({c,b})=>`<div class="row" data-a="cust" data-id="${esc(c.id)}" role="button" tabindex="0"><div><b>${esc(c.name)}</b><small>${esc(c.phone)}</small></div><div class="amt minus">${both(b)}</div></div>`).join('')||empty('Deyn ma jirto')}</div><div class="btns"><button data-a="go" data-p="customers">Dooro macmiil si aad deyn ugu darto</button></div>`},
+expenses(){return`<h2>Kharashaadka</h2><button data-a="adde">+ Ku dar kharash</button><div class="card">${moves().filter(x=>x.t==='e').map(x=>line(x,1)).join('')||empty('Kharash ma jiro')}</div>`},
+reports(){const m=arg&&/^\d{4}-\d\d$/.test(arg)?arg:today().slice(0,7),h=moves().filter(x=>x.date.startsWith(m)),r=(n,t)=>`<div class="row"><b>${n}</b><span class="amt">${both(sum(h.filter(x=>x.t===t)))}</span></div>`;
+ return`<h2>Warbixinta bisha</h2><input type="month" id="month" value="${m}"><div class="card">${r('Deyn la bixiyay macaamiisha','d')}${r('Deyn la soo celiyay','p')}${r('Kharash','e')}</div><div class="card">${h.map(x=>line(x)).join('')||empty('Bishan waxba lama gelin')}</div>`},
+sms(){return`<h2>Xusuusin SMS</h2>${owing().sort((a,b)=>dueNow(b.c.id).length-dueNow(a.c.id).length).map(({c})=>`<div class="card"><b>${dueNow(c.id).length?'⏰ ':''}${esc(c.name)}</b> ${esc(c.phone)}<p style="margin-top:6px">${esc(reminder(c))}</p><div class="btns">${c.phone?waLink(c,statement(c))+smsLink(c):''}<button class="gray" data-a="copy" data-id="${esc(c.id)}">Koobiyee</button></div></div>`).join('')||'<div class="card">Cidna deyn laguma laha.</div>'}`},
+more(){const out='<div class="card"><button class="gray" data-a="out">Ka bax akoonka</button></div>';
+ if(who)return`<h2>${esc(who.name)}</h2>${out}`;
+ return`<h2>Dejinta</h2><div class="card"><b>Shaqaalaha</b>${members.map(m=>`<div class="row"><div><b>${esc(m.name)}</b><small>${esc(m.id)}</small></div><button class="red" data-a="delm" data-id="${esc(m.id)}">Tirtir</button></div>`).join('')||empty('Shaqaale ma jiro')}<button data-a="adds">+ Ku dar shaqaale</button></div>
+ <div class="card"><b>Kaydinta Xogta</b><div class="btns"><button data-a="backup">Soo deji Backup</button></div><label for="file">Soo celi backup (file)</label><input type="file" id="file"></div>${out}`}
+};
+function render(){
+ if(!ready)return;
+ $('nav').style.display='flex';
+ const keep=document.activeElement?.id==='q';
+ $('app').innerHTML=views[page]();
+ $('nav').innerHTML=[['home','🏠','Home'],['customers','👥','Macaamiil'],['reports','📈','Warbixin'],['sms','💬','SMS'],['more','☰','More']].map(([p,i,n])=>`<button class="${p===page?'on':''}" data-a="go" data-p="${p}">${i}<br>${n}</button>`).join('');
+ if($('q')){$('q').oninput=e=>{query=e.target.value;$('rows').innerHTML=custRows()};if(keep)$('q').focus()}
+ if($('month'))$('month').onchange=e=>{arg=e.target.value;render()};
+ if($('file'))$('file').onchange=restore;
+}
+function valid(x){return x&&typeof x.id==='string'&&/^\w+$/.test(x.id)&&(x.t==='c'?typeof x.name==='string'&&typeof x.phone==='string':['d','p','e'].includes(x.t)?Number.isFinite(x.amt)&&['USD','SLSH'].includes(x.cur)&&typeof x.date==='string':false)}
+async function restore(e){try{const a=JSON.parse(await e.target.files[0].text()).filter(valid);if(!a.length)throw 0;ask('Ma soo celinaa '+a.length+' xog?',async()=>{let ok=0;for(const x of a){save(x);ok++}toast(ok+' / '+a.length+' waa la soo celiyay')})}catch(x){toast('File-ku sax ma aha')}}
+const copy=t=>navigator.clipboard.writeText(t).then(()=>toast('Waa la koobiyeeyay'),()=>toast('Lama koobiyeyn karo'));
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;const{a,id,p}=b.dataset;
+ if(a==='close')$('modal').innerHTML='';
+ if(a==='go'){page=p;arg=null;render();scrollTo(0,0)}
+ if(a==='cust'){page='customer';arg=id;render();scrollTo(0,0)}
+ if(a==='addc')customerForm();
+ if(a==='quick')quickDebt();
+ if(a==='editc')customerForm(items[arg]);
+ if(a==='delc'){if(moves().some(x=>x.cid===arg))return toast('Marka hore tirtir diiwaanka macmiilkan');const c=arg;ask('Ma tirtirnaa macmiilkan?',()=>{page='customers';remove(c)})}
+ if(a==='debt')entry('d','Deyn cusub',[{k:'note',label:'Waxa la qaatay',opt:1}],{cid:arg});
+ if(a==='pay')entry('p','Bixinta deynta',[{k:'note',label:'Faahfaahin',opt:1}],{cid:arg});
+ if(a==='adde')entry('e','Kharash cusub',[{k:'what',label:'Maxaa lagu bixiyay?'}],{});
+ if(a==='adds')staffForm();
+ if(a==='delm'&&!who)ask('Ma ka saartaa shaqaalahan?',()=>deleteDoc(doc(db,'members',id)).catch(denied));
+ if(a==='out')ask('Ma ka baxaysaa? Xogta aan weli la dirin way lumaysaa.',async()=>{unsubs.forEach(u=>u());await signOut(auth);try{await terminate(db);await clearIndexedDbPersistence(db)}catch(x){}location.reload()});
+ if(who&&['del','delc','editc','adds','backup'].includes(a))return;
+ if(a==='del')ask('Ma hubtaa inaad tirtirto?',()=>remove(id));
+ if(a==='copy')copy(reminder(items[id]));
+  if(a==='backup'){const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(Object.values(items))],{type:'application/json'}));l.download='balayax-backup-'+today()+'.json';l.click()}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset?.a==='cust')e.target.click()});
+
+const screen=h=>{ready=false;$('nav').style.display='none';$('modal').innerHTML='';$('app').innerHTML=h};
+function loginScreen(){screen(`<form class="card" id="lf"><h2>Gal akoonka</h2><label for="em">Email</label><input id="em" type="email" required><label for="pw">Password (6+ xaraf)</label><input id="pw" type="password" minlength="6" required><div class="btns"><button>Gal</button><button type="button" class="green" id="reg">Samee akoon cusub</button></div><div class="btns"><button type="button" class="gray" id="reset">Password-ka waan ilaaway</button></div></form>`);
+ const go=fn=>{if(!$('lf').reportValidity())return;fn(auth,$('em').value.trim(),$('pw').value).catch(e=>toast({'auth/invalid-credential':'Email ama password khaldan','auth/email-already-in-use':'Email-kan akoon ayuu leeyahay. Riix Gal.','auth/network-request-failed':'Internet ma jiro'}[e.code]||'Khalad: '+e.code))};
+ $('lf').onsubmit=e=>{e.preventDefault();go(signInWithEmailAndPassword)};$('reg').onclick=()=>go(createUserWithEmailAndPassword);
+ $('reset').onclick=()=>{const m=$('em').value.trim();if(!m)return toast('Marka hore qor email-ka');sendPasswordResetEmail(auth,m).then(()=>toast('Email-kaaga eeg'),()=>toast('Lama diri karin'))}}
+function open_(name){ready=true;who=name?{name}:null;page='home';
+ unsubs.push(onSnapshot(collection(db,'items'),{includeMetadataChanges:true},s=>{items={};s.docs.forEach(d=>{const x=d.data();if(valid(x))items[x.id]=x});pending=s.metadata.hasPendingWrites;status();if(!$('modal').innerHTML)render();else if(!$('app').innerHTML)render()},()=>screen('<div class="card">Ogolaansho ma lihid. La xidhiidh maamulaha.</div>')));
+ if(!who)unsubs.push(onSnapshot(collection(db,'members'),s=>{members=s.docs.map(d=>({id:d.id,name:d.data().name}));if(page==='more')render()},()=>{}));
+ render()}
+const outBtn='<div class="btns"><button class="gray" id="so">Ka bax</button></div>';
+async function enter(u){
+ screen('<div class="card">Sug…</div>');
+ try{
+  const o=await getDoc(doc(db,'config','owner'));
+  if(o.exists()&&o.data().uid===u.uid)return open_(null);
+  if(!o.exists()){screen(`<div class="card"><h2>Maamulaha</h2><p>Weli maamule lama diiwaangelin. Ma adigaa leh ganacsiga?</p><div class="btns"><button id="claim">Haa, anigaa maamule ah</button></div>${outBtn}</div>`);
+   $('claim').onclick=()=>setDoc(doc(db,'config','owner'),{uid:u.uid}).then(()=>enter(u),denied)}
+  else{const m=await getDoc(doc(db,'members',u.email.toLowerCase()));
+   if(!m.exists())screen(`<div class="card">Email-kan (${esc(u.email)}) shaqaale looma diiwaangelin. Maamulaha weydii inuu ku daro.${outBtn}</div>`);
+   else{await u.reload();if(u.emailVerified){await u.getIdToken(true);return open_(m.data().name)}
+    screen(`<div class="card"><h2>Xaqiiji email-kaaga</h2><p>Riix "Dir email", fur link-ga laguu soo diro (eeg Spam), kadibna riix "Waan xaqiijiyay".</p><div class="btns"><button id="send">Dir email</button><button class="green" id="done">Waan xaqiijiyay</button></div>${outBtn}</div>`);
+    $('send').onclick=()=>sendEmailVerification(u).then(()=>toast('Waa la diray'),()=>toast('Wax yar sug, kadib isku day'));$('done').onclick=()=>enter(u)}}
+  $('so').onclick=()=>signOut(auth);
+ }catch(e){screen('<div class="card">Lama soo rari karo. Internet-ka hubi.<div class="btns"><button id="again">Isku day mar kale</button></div></div>');$('again').onclick=()=>enter(u)}
+}
+onAuthStateChanged(auth,u=>{unsubs.forEach(f=>f());unsubs=[];items={};u?enter(u):loginScreen()});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
